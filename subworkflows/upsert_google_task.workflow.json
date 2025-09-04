@@ -1,0 +1,294 @@
+{
+  "name": "Subworkflow - Upsert Google Task",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual_trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Compute fingerprint for idempotency\nconst crypto = require('crypto');\n\nconst input = $input.item.json;\nconst fields = input.fields || {};\n\n// Extract key fields for fingerprinting\nconst fingerprintData = {\n  title: fields.title || '',\n  due_date: fields.due_date || '',\n  list_id: fields.list_id || $env.DEFAULT_TASK_LIST_ID || 'default'\n};\n\n// Generate SHA1 fingerprint\nconst fingerprint = crypto\n  .createHash('sha1')\n  .update(JSON.stringify(fingerprintData))\n  .digest('hex');\n\nreturn {\n  fingerprint: fingerprint,\n  title: fields.title || 'Untitled Task',\n  content: fields.content || '',\n  due_date: fields.due_date || null,\n  list_id: fields.list_id || $env.DEFAULT_TASK_LIST_ID || 'default',\n  priority: fields.priority || 'medium',\n  tags: fields.tags || [],\n  metadata: fields.metadata || {},\n  original_input: input\n};"
+      },
+      "id": "compute_fingerprint",
+      "name": "Compute Fingerprint",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM task_index WHERE fingerprint = $1",
+        "additionalFields": {
+          "queryParams": "={{ [$json.fingerprint] }}"
+        }
+      },
+      "id": "check_exists",
+      "name": "Check If Exists",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [650, 300],
+      "credentials": {
+        "postgres": {
+          "id": "postgres_credentials",
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.length }}",
+              "rightValue": 0,
+              "operation": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "if_exists",
+      "name": "If Exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "task_id",
+              "value": "=TASK_{{ $now.toFormat('yyyyMMddHHmmss') }}_{{ Math.random().toString(36).substr(2, 9) }}"
+            },
+            {
+              "name": "status",
+              "value": "needsAction"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "create_task_stub",
+      "name": "Create Task (Stub)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [1050, 200],
+      "executeOnce": false,
+      "alwaysOutputData": true,
+      "notesInFlow": true,
+      "notes": "Replace with Google Tasks node:\n1. Operation: Create\n2. Task List: {{ $('compute_fingerprint').item.json.list_id }}\n3. Title: {{ $('compute_fingerprint').item.json.title }}\n4. Notes: {{ $('compute_fingerprint').item.json.content }}\n5. Due: {{ $('compute_fingerprint').item.json.due_date }}"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO task_index (fingerprint, task_id, list_id, title, due_date, status, metadata, created_at, updated_at)\nVALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, NOW(), NOW())\nRETURNING *",
+        "additionalFields": {
+          "queryParams": "={{ [\n  $('compute_fingerprint').item.json.fingerprint,\n  $json.task_id,\n  $('compute_fingerprint').item.json.list_id,\n  $('compute_fingerprint').item.json.title,\n  $('compute_fingerprint').item.json.due_date,\n  $json.status,\n  JSON.stringify($('compute_fingerprint').item.json.metadata)\n] }}"
+        }
+      },
+      "id": "insert_index",
+      "name": "Insert to Index",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [1250, 200],
+      "credentials": {
+        "postgres": {
+          "id": "postgres_credentials",
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "task_id",
+              "value": "={{ $json[0].task_id }}"
+            },
+            {
+              "name": "status",
+              "value": "needsAction"
+            },
+            {
+              "name": "updated",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "update_task_stub",
+      "name": "Update Task (Stub)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [1050, 400],
+      "executeOnce": false,
+      "alwaysOutputData": true,
+      "notesInFlow": true,
+      "notes": "Replace with Google Tasks node:\n1. Operation: Update\n2. Task ID: {{ $json[0].task_id }}\n3. Task List: {{ $json[0].list_id }}\n4. Update fields as needed"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE task_index\nSET title = $2, due_date = $3, metadata = $4::jsonb, updated_at = NOW()\nWHERE fingerprint = $1\nRETURNING *",
+        "additionalFields": {
+          "queryParams": "={{ [\n  $('compute_fingerprint').item.json.fingerprint,\n  $('compute_fingerprint').item.json.title,\n  $('compute_fingerprint').item.json.due_date,\n  JSON.stringify($('compute_fingerprint').item.json.metadata)\n] }}"
+        }
+      },
+      "id": "update_index",
+      "name": "Update Index",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [1250, 400],
+      "credentials": {
+        "postgres": {
+          "id": "postgres_credentials",
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "action",
+              "value": "={{ $('if_exists').item.json.length > 0 ? 'updated' : 'created' }}"
+            },
+            {
+              "name": "fingerprint",
+              "value": "={{ $('compute_fingerprint').item.json.fingerprint }}"
+            }
+          ],
+          "number": [
+            {
+              "name": "success",
+              "value": 1
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "format_response",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [1450, 300]
+    }
+  ],
+  "connections": {
+    "manual_trigger": {
+      "main": [
+        [
+          {
+            "node": "compute_fingerprint",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "compute_fingerprint": {
+      "main": [
+        [
+          {
+            "node": "check_exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_exists": {
+      "main": [
+        [
+          {
+            "node": "if_exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "if_exists": {
+      "main": [
+        [
+          {
+            "node": "create_task_stub",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "update_task_stub",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "create_task_stub": {
+      "main": [
+        [
+          {
+            "node": "insert_index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "insert_index": {
+      "main": [
+        [
+          {
+            "node": "format_response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "update_task_stub": {
+      "main": [
+        [
+          {
+            "node": "update_index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "update_index": {
+      "main": [
+        [
+          {
+            "node": "format_response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": {},
+  "meta": {
+    "instanceId": "upsert-google-task"
+  },
+  "tags": []
+}

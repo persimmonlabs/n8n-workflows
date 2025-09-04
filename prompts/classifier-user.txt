@@ -1,0 +1,10 @@
+Classify the following message. Return ONLY JSON.
+
+Message:
+{{text}}
+
+Context (optional JSON):
+{{meta}}
+
+Images (optional array of URLs):
+{{images}}

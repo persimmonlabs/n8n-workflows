@@ -1,0 +1,355 @@
+{
+  "name": "Router - Inbox Classifier",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "inbox",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook_trigger",
+      "name": "Webhook Inbox",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "router-inbox"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.CONFIG_URL }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "fetch_config",
+      "name": "Fetch Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OPENAI_COMPAT_BASE_URL }}/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENAI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "={{ $json.llm.model || 'gpt-4o-mini' }}"
+            },
+            {
+              "name": "temperature",
+              "value": "={{ $json.llm.temperature || 0 }}"
+            },
+            {
+              "name": "max_tokens",
+              "value": "={{ $json.llm.maxTokens || 500 }}"
+            },
+            {
+              "name": "messages",
+              "value": "=[{\"role\": \"system\", \"content\": \"You are a strict JSON classifier for n8n automation routing.\\n\\nCRITICAL RULES:\\n- Output ONLY valid JSON - no text, no markdown, no explanations\\n- Temperature: 0\\n- Response format: {\\\"action\\\": string, \\\"fields\\\": object, \\\"confidence\\\": number}\\n- Allowed actions: \\\"create_task\\\", \\\"update_doc\\\", \\\"sheet_upsert\\\", \\\"unknown\\\"\\n- Use \\\"unknown\\\" if confidence < 0.7\\n\\nACTION CLASSIFICATION:\\n- \\\"create_task\\\": Reminders, todos, deadlines, action items\\n- \\\"update_doc\\\": Notes, documentation, reports, ideas\\n- \\\"sheet_upsert\\\": Data entries, logs, metrics, records\\n- \\\"unknown\\\": Cannot determine with confidence\\n\\nFIELD EXTRACTION:\\n- title: Main subject (required)\\n- content: Body text or description\\n- due_date: ISO 8601 format (YYYY-MM-DDTHH:mm:ssZ)\\n- priority: \\\"high\\\", \\\"medium\\\", or \\\"low\\\"\\n- tags: Array of keywords\\n- Only include fields you can extract with certainty\"}, {\"role\": \"user\", \"content\": \"Classify the following message. Return ONLY JSON.\\n\\nMessage:\\n{{ $('webhook_trigger').item.json.body.text || $('webhook_trigger').item.json.body.message || $('webhook_trigger').item.json.body }}\\n\\nContext (optional JSON):\\n{{ JSON.stringify($('webhook_trigger').item.json.body.meta || {}) }}\\n\\nImages (optional array of URLs):\\n{{ JSON.stringify($('webhook_trigger').item.json.body.images || []) }}\"}]"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "llm_classify",
+      "name": "LLM Classify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Parse LLM response and validate against schema\nconst llmResponse = $input.item.json;\nlet classification;\n\ntry {\n  // Extract the JSON from the response\n  if (llmResponse.choices && llmResponse.choices[0]) {\n    const content = llmResponse.choices[0].message.content;\n    classification = JSON.parse(content);\n  } else {\n    throw new Error('Invalid LLM response structure');\n  }\n} catch (error) {\n  // If parsing fails, return unknown action\n  return {\n    action: 'unknown',\n    fields: {\n      error: error.message,\n      originalInput: $('webhook_trigger').item.json.body\n    },\n    confidence: 0\n  };\n}\n\n// Validate required fields\nif (!classification.action || !classification.fields) {\n  return {\n    action: 'unknown',\n    fields: {\n      error: 'Missing required fields in classification',\n      classification: classification\n    },\n    confidence: 0\n  };\n}\n\n// Validate action is in allowed list\nconst allowedActions = ['create_task', 'update_doc', 'sheet_upsert', 'unknown'];\nif (!allowedActions.includes(classification.action)) {\n  classification.action = 'unknown';\n  classification.confidence = 0;\n}\n\n// Add metadata\nclassification.processedAt = new Date().toISOString();\nclassification.workflowId = $workflow.id;\nclassification.executionId = $execution.id;\n\n// Add fingerprint for idempotency\nconst crypto = require('crypto');\nconst fingerprintData = {\n  title: classification.fields.title || '',\n  action: classification.action,\n  timestamp: Date.now()\n};\nclassification.fingerprint = crypto\n  .createHash('sha1')\n  .update(JSON.stringify(fingerprintData))\n  .digest('hex');\n\nreturn classification;"
+      },
+      "id": "validate_normalize",
+      "name": "Validate & Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "create_task",
+                    "operation": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "outputKey": "create_task"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "update_doc",
+                    "operation": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "outputKey": "update_doc"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "sheet_upsert",
+                    "operation": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "outputKey": "sheet_upsert"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "other"
+        }
+      },
+      "id": "action_switch",
+      "name": "Switch on Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "workflowId": "={{ $('fetch_config').item.json.subworkflows?.upsert_google_task || 'SUBWORKFLOW_ID_TASK' }}"
+      },
+      "id": "exec_task",
+      "name": "Execute Task Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1300, 150]
+    },
+    {
+      "parameters": {
+        "workflowId": "={{ $('fetch_config').item.json.subworkflows?.upsert_google_doc || 'SUBWORKFLOW_ID_DOC' }}"
+      },
+      "id": "exec_doc",
+      "name": "Execute Doc Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1300, 300]
+    },
+    {
+      "parameters": {
+        "workflowId": "={{ $('fetch_config').item.json.subworkflows?.upsert_sheet_row || 'SUBWORKFLOW_ID_SHEET' }}"
+      },
+      "id": "exec_sheet",
+      "name": "Execute Sheet Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1300, 450]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "status",
+              "value": "error"
+            },
+            {
+              "name": "message",
+              "value": "Unknown action or classification failed"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set_error",
+      "name": "Set Error Response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [1300, 600]
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "webhook_response",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1550, 300]
+    }
+  ],
+  "connections": {
+    "webhook_trigger": {
+      "main": [
+        [
+          {
+            "node": "fetch_config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fetch_config": {
+      "main": [
+        [
+          {
+            "node": "llm_classify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "llm_classify": {
+      "main": [
+        [
+          {
+            "node": "validate_normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validate_normalize": {
+      "main": [
+        [
+          {
+            "node": "action_switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "action_switch": {
+      "main": [
+        [
+          {
+            "node": "exec_task",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "exec_doc",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "exec_sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "set_error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "exec_task": {
+      "main": [
+        [
+          {
+            "node": "webhook_response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "exec_doc": {
+      "main": [
+        [
+          {
+            "node": "webhook_response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "exec_sheet": {
+      "main": [
+        [
+          {
+            "node": "webhook_response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "set_error": {
+      "main": [
+        [
+          {
+            "node": "webhook_response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": {},
+  "meta": {
+    "instanceId": "router-inbox"
+  },
+  "tags": []
+}

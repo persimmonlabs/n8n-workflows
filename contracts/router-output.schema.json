@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Router Output Schema",
+  "description": "Schema for LLM classification output in n8n router workflow",
+  "type": "object",
+  "required": ["action", "fields"],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["create_task", "update_doc", "sheet_upsert", "unknown"],
+      "description": "The classified action to take"
+    },
+    "fields": {
+      "type": "object",
+      "description": "Action-specific fields",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Title of the task/document/row"
+        },
+        "content": {
+          "type": "string",
+          "description": "Main content or description"
+        },
+        "due_date": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Due date for tasks (ISO 8601)"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["high", "medium", "low"],
+          "description": "Priority level"
+        },
+        "list_id": {
+          "type": "string",
+          "description": "Google Task list ID"
+        },
+        "doc_type": {
+          "type": "string",
+          "description": "Type of document (note, report, etc)"
+        },
+        "folder_id": {
+          "type": "string",
+          "description": "Google Drive folder ID"
+        },
+        "sheet_id": {
+          "type": "string",
+          "description": "Google Sheet ID"
+        },
+        "sheet_name": {
+          "type": "string",
+          "description": "Sheet tab name"
+        },
+        "row_data": {
+          "type": "object",
+          "description": "Key-value pairs for sheet row"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tags or labels"
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Additional metadata"
+        }
+      },
+      "additionalProperties": true
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Classification confidence score"
+    }
+  },
+  "additionalProperties": false
+}

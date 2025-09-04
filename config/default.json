@@ -1,0 +1,63 @@
+{
+  "google": {
+    "tasks": {
+      "defaultListId": "REPLACE_WITH_YOUR_LIST_ID",
+      "lists": {
+        "personal": "LIST_ID_PERSONAL",
+        "work": "LIST_ID_WORK",
+        "projects": "LIST_ID_PROJECTS"
+      }
+    },
+    "docs": {
+      "defaultFolderId": "REPLACE_WITH_YOUR_FOLDER_ID",
+      "folders": {
+        "notes": "FOLDER_ID_NOTES",
+        "reports": "FOLDER_ID_REPORTS",
+        "ideas": "FOLDER_ID_IDEAS"
+      },
+      "templates": {
+        "note": "TEMPLATE_ID_NOTE",
+        "report": "TEMPLATE_ID_REPORT"
+      }
+    },
+    "sheets": {
+      "defaultSheetId": "REPLACE_WITH_YOUR_SHEET_ID",
+      "sheets": {
+        "tracker": {
+          "id": "SHEET_ID_TRACKER",
+          "tabs": ["Data", "Archive", "Config"]
+        },
+        "logs": {
+          "id": "SHEET_ID_LOGS",
+          "tabs": ["Events", "Errors"]
+        }
+      }
+    }
+  },
+  "llm": {
+    "model": "gpt-4o-mini",
+    "temperature": 0,
+    "maxTokens": 500
+  },
+  "idempotency": {
+    "taskFingerprintFields": ["title", "due_date", "list_id"],
+    "docFingerprintFields": ["title", "doc_type", "folder_id"],
+    "sheetFingerprintFields": ["sheet_id", "key_columns"]
+  },
+  "labels": {
+    "priority": {
+      "high": "🔴 High",
+      "medium": "🟡 Medium", 
+      "low": "🟢 Low"
+    },
+    "status": {
+      "pending": "Pending",
+      "inProgress": "In Progress",
+      "completed": "Completed"
+    }
+  },
+  "webhookAuth": {
+    "enabled": false,
+    "token": "REPLACE_WITH_SECURE_TOKEN"
+  }
+}
